@@ -1,0 +1,14 @@
+# FMCL Paper 3 -- Python dependencies
+# Verified by actually running every script in the repo, 2026-08-19.
+# Versions are what was tested against; the code has no known reason to
+# require these exact versions, but they are the tested baseline.
+
+torch>=2.13.0
+numpy>=2.4.4
+wfdb>=4.3.1          # PhysioNet ECG data (PTB-XL, MIT-BIH, Icentia11k)
+h5py>=3.16.0         # FEMNIST TFF-format data (data_femnist.py)
+SALib>=1.5.2         # Sobol sensitivity analysis (uncertainty.py only)
+
+# Standard library only, no extra install needed: argparse, dataclasses,
+# json, math, os, random, re, statistics, sys, time, typing, urllib,
+# collections, csv, datetime, hashlib, itertools, ast.
