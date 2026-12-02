@@ -43,7 +43,7 @@ class Campaign:
 
 @dataclass
 class Params:
-    # device compute (Eq. 12) and duration (Eq. 13)
+    # device compute (Eq. 10) and duration (Eq. 11)
     alpha_J_per_FLOP: float = 0.0105e-9
     beta_W: float = 6.01
     batch_overhead_s: float = 0.055       # measured per-batch fixed time, Xiaomi 10 CPU FP32
@@ -56,7 +56,7 @@ class Params:
     lte_W: float = 1.520; lte_Mbps: float = 16.0; lte_tail_W: float = 1.216; lte_tail_s: float = 10.0
     # wide-area network energy, charged to every arm's traffic
     net_kWh_per_GB: float = 0.06
-    # device wear (Eq. 14)
+    # device wear (Eq. 12)
     battery_Wh: float = 12.43
     battery_cycles: float = 850.0
     theta: float = 1.0
@@ -169,7 +169,7 @@ def account_all(c, p):
 
 
 def crossover_rounds(c, p):
-    """Eq. 11 for dedicated edge: rounds at which FMCL's per-round cost has
+    """Eq. 9 for dedicated edge: rounds at which FMCL's per-round cost has
     accumulated to the edge arm's fixed cost. None if never within the year."""
     per_round_fmcl = account_fmcl(c, p)["total"] / c.rounds
     q0 = replace(c, rounds=1, participant_rounds=c.participant_rounds / c.rounds)
