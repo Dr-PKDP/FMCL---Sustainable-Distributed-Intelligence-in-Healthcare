@@ -114,7 +114,11 @@ def quality_table(runs):
                          majority=np.mean([r["majority_baseline_test"] for r in fl]),
                          chance=chance, t=t, p=p,
                          train_pool_acc=np.mean([e["train_pool"]["acc"] for e in ev]),
-                         train_pool_ba=np.mean([e["train_pool"]["balanced_acc"] for e in ev])))
+                         train_pool_ba=np.mean([e["train_pool"]["balanced_acc"] for e in ev]),
+                         top_share=np.mean([np.array(e["confusion"]).sum(0).max() / np.array(e["confusion"]).sum() for e in ev]),
+                         rising=np.mean([np.mean([h["balanced_acc"] for h in r["history"][int(b) - 10:int(b)]])
+                                         - np.mean([h["balanced_acc"] for h in r["history"][int(b) - 30:int(b) - 20]])
+                                         for r in fl])))
     adj = holm(np.array([r["p"] for r in rows]))
     for r, a in zip(rows, adj):
         r["p_holm"] = a
@@ -238,7 +242,9 @@ def match_table(runs, camps, base):
         if eligible and row["n_matched"]:
             ok = [x for x in items if x["matched"]]
             cl = [account_cloud(camps[key], base, flops=x["flops"])["total"] for x in ok]
-            row.update(cloud=float(np.mean(cl)), cloud_flops=float(np.mean([x["flops"] for x in ok])),
+            full = [account_cloud(camps[key], base, flops=float(c["history"][-1]["train_flops"]))["total"] for c in ce]
+            row.update(cloud_full=float(np.mean(full)),
+                       cloud=float(np.mean(cl)), cloud_flops=float(np.mean([x["flops"] for x in ok])),
                        cloud_gpu_J=float(np.mean([x["gpu_J"] for x in ok if x["gpu_J"]])) if any(x["gpu_J"] for x in ok) else None,
                        cloud_over_fl_flops=float(np.mean([x["flops"] for x in ok]) / camps[key].total_flops))
         rows.append(row)
