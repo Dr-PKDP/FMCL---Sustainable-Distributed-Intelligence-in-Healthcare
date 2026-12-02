@@ -1,8 +1,8 @@
 """
 FMCL Paper 3 - federated learning harness.
 
-This is the piece that turns engine.py's hand-set flops_per_client_round and
-upload_MB from assumptions into MEASURED quantities. Every FLOP and byte
+This module turns the accounting model's per-round FLOPs and upload sizes
+into MEASURED quantities. Every FLOP and byte
 counted here comes from actually running the model, not from an estimate.
 
 Design commitments:

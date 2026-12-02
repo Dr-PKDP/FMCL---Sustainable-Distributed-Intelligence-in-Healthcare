@@ -42,7 +42,7 @@ print()
 print("=" * 74)
 print("B. AGAINST THE ENGINE'S CURRENT DEFAULT")
 print("=" * 74)
-ENGINE_DEFAULT = 0.281   # Qiu et al., UK 2021 annual mean, currently in engine.py
+ENGINE_DEFAULT = 0.281   # Qiu et al., UK 2021 annual mean (earlier accounting default)
 print(f"  Engine default (2021 annual mean): {ENGINE_DEFAULT*1000:.0f} gCO2/kWh")
 print(f"  This 14-day mean (Jan 2025):       {st.mean(vals)*1000:.1f} gCO2/kWh")
 print(f"  Ratio (2025 actual / 2021 default): {st.mean(vals)/ENGINE_DEFAULT:.2f}x")

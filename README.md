@@ -1,110 +1,84 @@
-# FMCL Paper 3 — Reproduction Code
+# Lifecycle carbon of reuse-centric, dedicated-edge and cloud federated training
 
-This repository contains the code used to produce every result reported in
-the paper: the lifecycle carbon accounting engine, the federated-learning
-training harness, and the analysis scripts that verify each coefficient the
-accounting model depends on against its primary source.
+Code for the lifecycle carbon comparison of federated training on existing consumer devices, on a dedicated edge
+server, and in a shared cloud facility. It contains the training harness behind the campaign workloads, the lifecycle
+accounting model with its Monte Carlo and Sobol analyses, the device-availability analysis, and the scripts that
+trace each accounting coefficient to its source.
 
-## Requirements
+## Installation
 
 ```
 pip install -r requirements.txt
 ```
 
-Python 3.10+ is assumed. `h5py` and `SALib` are only needed for FEMNIST
-loading and the sensitivity analysis respectively.
+Python 3.10 or later. Training uses one or more CUDA GPUs; the accounting and analysis scripts run on a CPU.
 
-## Reproducing the main results (Tables IV, V, VI)
+## Data
 
-Each domain has its own entry point. All seven confirmed configurations:
+All datasets are public.
 
-```bash
-# PTB-XL
-python run_ptbxl_study.py --data_dir <path> --rounds 300 --K 50 --lr 0.01 \
-  --epochs 2 --mu 0.01 --policy energy_aware --n_seeds 3 --study A
+| Dataset | Source |
+|---|---|
+| PTB-XL 1.0.3 | https://physionet.org/content/ptb-xl/1.0.3/ |
+| MIT-BIH Arrhythmia Database 1.0.0 | https://physionet.org/content/mitdb/1.0.0/ |
+| Icentia11k | https://physionet.org/content/icentia11k-continuous-ecg/1.0/ (subset fetched by `download_icentia11k.py`) |
+| FEMNIST | LEAF writer partition, https://github.com/TalwalkarLab/leaf |
+| Smartphone state trace | https://github.com/PKU-Chengxu/FLASH |
+| Grid carbon intensity | https://api.carbonintensity.org.uk |
 
-# FEMNIST, compact model
-python run_femnist_study.py --data_dir <path> --model compact --rounds 300 \
-  --K 50 --lr 0.01 --epochs 2 --mu 0.01 --policy energy_aware --n_seeds 3 --study A
+## Training runs
 
-# FEMNIST, ResNet
-python run_femnist_study.py --data_dir <path> --model resnet --rounds 600 \
-  --K 50 --lr 0.001 --epochs 2 --mu 0.01 --policy energy_aware --n_seeds 3 --study A
+`run_study.py` runs one job, defined by domain, model, mode (`fl` or `central`) and seed. Subjects, meaning patients
+or FEMNIST writers, are assigned to five folds, and seed s is evaluated on fold s mod 5. Every run writes its split,
+class counts, per-round metrics, measured FLOPs and bytes, and full held-out evaluation to
+`<out_dir>/<domain>/<model>/<mode>/seedNN.json`.
 
-# MIT-BIH, TinyCNN
-python run_mitbih_study.py --data_dir <path> --model tiny --rounds 100 \
-  --K 6 --lr 0.001 --epochs 2 --mu 0.01 --policy energy_aware --n_seeds 14 --study A
-
-# MIT-BIH, ResNet
-python run_mitbih_study.py --data_dir <path> --model resnet --rounds 100 \
-  --K 6 --lr 0.001 --epochs 2 --mu 0.01 --policy energy_aware --n_seeds 8 --study A
-
-# Icentia11k, TinyCNN
-python run_icentia11k_study.py --data_dir <path> --model tiny --rounds 100 \
-  --K 30 --bs 256 --lr 0.001 --epochs 2 --mu 0.01 --policy energy_aware --n_seeds 5 --study A
-
-# Icentia11k, ResNet
-python run_icentia11k_study.py --data_dir <path> --model resnet --rounds 100 \
-  --K 30 --bs 256 --lr 0.01 --epochs 2 --mu 0.01 --policy energy_aware --n_seeds 8 --study A
+```
+python run_study.py --domain mitbih --model tiny --mode fl --seed 0 \
+    --data_dir /path/to/mitbih --out_dir results
 ```
 
-Each run saves per-seed results (accuracy, measured FLOPs, measured
-transmitted bytes, and the resulting lifecycle carbon by architecture) to a
-JSON file.
+`launch_all.sh` runs the whole study, 70 federated jobs (seven domain-model pairs, ten seeds) and 35 centralised jobs
+(five seeds), after a smoke test of every configuration. Set `FMCL_ROOT` to a working folder that contains `code/`
+and `data/`, and override the dataset folders through `MITBIH`, `ICENTIA`, `FEMNIST` and `PTBXL` if they sit elsewhere.
+Finished jobs are skipped when the script is run again.
 
-## Dataset availability
+```
+FMCL_ROOT=/path/to/work bash launch_all.sh
+```
 
-All datasets are publicly available. None require contacting the authors.
+## Analysis
 
-| Dataset | Source | Notes |
-|---|---|---|
-| PTB-XL | https://physionet.org/content/ptb-xl/1.0.3/ (ODC-BY 1.0) | 12-lead clinical ECG |
-| MIT-BIH | https://physionet.org/content/mitdb/1.0.0/ | Single/dual-lead ambulatory ECG |
-| Icentia11k | https://physionet.org/content/icentia11k-continuous-ecg/1.0/ (CC BY-NC-SA 4.0, DOI 10.13026/kk0v-r952) | Continuous wearable ECG |
-| FEMNIST | https://www.tensorflow.org/federated/api_docs/python/tff/simulation/datasets/emnist | TensorFlow Federated's hosted distribution, re-processing the LEAF writer partition (https://github.com/TalwalkarLab/leaf) |
-| Device availability trace | https://github.com/PKU-Chengxu/FLASH | Used for the participation-correlation analysis (`analyze_rho.py`, `flash_parser.py`) |
-| Grid carbon intensity | https://api.carbonintensity.org.uk | National Grid ESO Carbon Intensity API, used by `analyze_grid.py` |
+```
+python analyse_results.py --results results --out analysis
+```
 
-`download_icentia11k.py` fetches the Icentia11k subset directly from
-PhysioNet. PTB-XL, MIT-BIH, and FEMNIST are standard downloads from the
-sources above; point `--data_dir` at wherever they are extracted.
+This writes `analysis/results.json` with every number, table entry and figure input of the accounting results:
+campaign descriptors, per-term breakdowns for the three architectures, scenario values, Monte Carlo probabilities
+(20,000 draws over seventeen priors, seed 20260730), Sobol indices, held-out quality, and the quality-matched
+comparison. Figures are written as SVG and PNG.
 
-`analyze_grid.py` expects a locally downloaded grid-intensity file
-(`testdata/grid_uk_jan2025.json`) fetched separately from the API above, and
-`flash_parser.py`'s trace parsing expects the corresponding FLASH device-state
-data — neither raw data file is redistributed here.
+```
+python analyse_trace.py state_traces.json grid_uk.json
+```
 
-## Repository structure
+This analyses device availability in the FLASH trace: availability statistics, the average pairwise correlation with a
+device bootstrap, correlations after removing daily profiles, effective cohort sizes, a positive control on synthetic
+data, and availability-weighted grid intensity.
+
+## Files
 
 | File | Role |
 |---|---|
-| `engine.py` | Lifecycle carbon accounting engine (FMCL / dedicated-edge / cloud). |
-| `fl_harness.py` | Federated-learning mechanics: client state, local training, FedProx, selection policies, differential privacy. |
-| `study_runner.py` | Orchestrates one domain's training run: calls `fl_harness` for training, `engine` for lifecycle costing. |
+| `run_study.py` | One federated or centralised training job with subject-disjoint evaluation. |
+| `launch_all.sh` | Runs all jobs on two GPUs. |
+| `fl_harness.py` | Client selection, local training with the proximal term, aggregation, FLOP and byte counting. |
 | `data_ptbxl.py`, `data_mitbih.py`, `data_icentia11k.py`, `data_femnist.py` | Dataset loaders and model architectures. |
-| `run_ptbxl_study.py`, `run_mitbih_study.py`, `run_icentia11k_study.py`, `run_femnist_study.py` | CLI entry points, one per domain. |
 | `download_icentia11k.py` | Fetches the Icentia11k subset from PhysioNet. |
-| `wear.py` | Device wear sub-model: derives the marginal embodied-carbon term from measured battery cycle life and campaign energy. |
-| `uncertainty.py` | Monte Carlo and Sobol sensitivity analysis over the full accounting model (Sobol sampling is seeded, so reported indices reproduce exactly across runs). |
-| `flash_parser.py`, `analyze_rho.py` | Device-availability trace parsing and pairwise-correlation estimation. |
-| `analyse_www24.py`, `analyse_qiu.py`, `analyse_comms.py`, `analyse_lca.py`, `analyse_server_lca.py`, `fit_energy_model.py`, `measurement_design.py`, `analyze_grid.py` | Primary-source verification of every coefficient the accounting engine depends on (device energy, communication energy, embodied carbon, grid intensity), each traced to a cited, published source. |
-
-## Coefficient provenance
-
-Every numerical coefficient the lifecycle accounting model depends on is
-calibrated from a primary source rather than a secondary citation:
-
-- Device energy coefficients: Yuan et al. (WWW'24) and Qiu et al. (JMLR
-  2023), reconciled in `analyse_www24.py`, `analyse_qiu.py`, and
-  `fit_energy_model.py`.
-- Communication energy: measured radio parameters, reconciled in
-  `analyse_comms.py`.
-- Device embodied carbon: Fraunhofer IZM's Fairphone 5 life-cycle
-  assessment, in `analyse_lca.py`.
-- Server embodied carbon and idle power: a Dell R740 life-cycle assessment,
-  in `analyse_server_lca.py`.
-- Grid carbon intensity: the UK National Grid ESO Carbon Intensity API, in
-  `analyze_grid.py`.
-
-Each script prints its derivation with the source figures it starts from, so
-the calibration can be checked independently rather than taken on trust.
+| `accounting.py` | Lifecycle accounting for the three architectures. |
+| `uncertainty.py` | Priors, Monte Carlo sampling and Sobol analysis inputs. |
+| `analyse_results.py` | Builds all results, tables and figures from the run files. |
+| `analyse_trace.py` | Device-availability analysis. |
+| `analyse_www24.py`, `analyse_qiu.py`, `analyse_comms.py`, `fit_energy_model.py`, `measurement_design.py` | Device energy and communication coefficients from published measurements. |
+| `analyse_lca.py`, `analyse_server_lca.py` | Embodied carbon of the phone and the server from published life-cycle assessments. |
+| `analyze_grid.py` | Grid carbon intensity from the national carbon intensity series. |

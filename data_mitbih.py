@@ -1,7 +1,7 @@
 """
 data_mitbih.py -- loads the MIT-BIH Arrhythmia Database into the same
 (meta, clients) interface used by data_ptbxl.load_ptbxl and
-data_femnist.load_femnist_auto, so it plugs into study_runner.py and the
+data_femnist.load_femnist_auto, so it plugs into run_study.py and the
 per-domain run_*_study.py scripts without changes to either.
 
 Each of the 47 patients becomes one client. Each client's data is a set of

@@ -1,7 +1,7 @@
 """
 data_icentia11k.py -- loads a downloaded Icentia11k subset into the same
 (meta, clients) interface used by load_ptbxl/load_femnist_auto/
-load_mitbih, so it plugs into study_runner.py without changes.
+load_mitbih, so it plugs into run_study.py without changes.
 
 Each patient becomes one client. A patient's data may span multiple
 downloaded segments (each ~70 minutes); beats from all downloaded
