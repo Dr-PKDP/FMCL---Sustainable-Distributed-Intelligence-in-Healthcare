@@ -61,11 +61,11 @@ POLICY = "energy_aware"
 CONFIG = {
     ("ptbxl", "resnet"):   dict(rounds=300, budget=300, K=50, lr=0.01,  bs=32,  epochs=2, mu=0.01,
                                 central_epochs=60),
-    ("mitbih", "tiny"):    dict(rounds=400, budget=100, K=6,  lr=0.001, bs=32,  epochs=2, mu=0.01,
+    ("mitbih", "tiny"):    dict(rounds=400, budget=100, K=6,  lr=0.01, bs=32,  epochs=2, mu=0.01,
                                 central_epochs=20),
     ("mitbih", "resnet"):  dict(rounds=100, budget=100, K=6,  lr=0.01,  bs=32,  epochs=2, mu=0.01,
                                 central_epochs=20),
-    ("icentia11k", "tiny"):   dict(rounds=400, budget=100, K=30, lr=0.001, bs=256, epochs=2, mu=0.01,
+    ("icentia11k", "tiny"):   dict(rounds=400, budget=100, K=30, lr=0.01, bs=256, epochs=2, mu=0.01,
                                    central_epochs=5),
     ("icentia11k", "resnet"): dict(rounds=100, budget=100, K=30, lr=0.01,  bs=256, epochs=2, mu=0.01,
                                    central_epochs=5),

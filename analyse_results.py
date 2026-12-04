@@ -115,6 +115,9 @@ def quality_table(runs):
                          chance=chance, t=t, p=p,
                          train_pool_acc=np.mean([e["train_pool"]["acc"] for e in ev]),
                          train_pool_ba=np.mean([e["train_pool"]["balanced_acc"] for e in ev]),
+                         ba_ceiling=(float(np.mean([r["full_eval"][str(r["config"]["rounds"])]["balanced_acc"] for r in fl]))
+                                     if all(str(r["config"]["rounds"]) in r["full_eval"] for r in fl) else None),
+                         rounds_ceiling=int(fl[0]["config"]["rounds"]),
                          top_share=np.mean([np.array(e["confusion"]).sum(0).max() / np.array(e["confusion"]).sum() for e in ev]),
                          rising=np.mean([np.mean([h["balanced_acc"] for h in r["history"][int(b) - 10:int(b)]])
                                          - np.mean([h["balanced_acc"] for h in r["history"][int(b) - 30:int(b) - 20]])
