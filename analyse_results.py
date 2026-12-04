@@ -239,7 +239,9 @@ def match_table(runs, camps, base):
                    fl_q=float(np.mean([x["q"] for x in items])), fl_final=float(np.mean([x["fl_final"] for x in items])),
                    central_ref=float(np.mean([x["ref"] for x in items])),
                    central_final=float(np.mean([x["central_final"] for x in items])),
-                   closed=float(np.nanmean([x["closed"] for x in items])),
+                   closed=((float(np.mean([x["fl_final"] for x in items])) - float(np.mean([x["chance"] for x in items])))
+                           / (float(np.mean([x["central_final"] for x in items])) - float(np.mean([x["chance"] for x in items])))
+                           if float(np.mean([x["central_final"] for x in items])) > float(np.mean([x["chance"] for x in items])) else float("nan")),
                    closed_range=(float(np.nanmin([x["closed"] for x in items])), float(np.nanmax([x["closed"] for x in items]))),
                    n_matched=sum(x["matched"] for x in items))
         if eligible and row["n_matched"]:
