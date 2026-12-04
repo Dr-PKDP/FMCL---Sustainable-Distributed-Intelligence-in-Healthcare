@@ -105,14 +105,20 @@ def quality_table(runs):
         b = str(fl[0]["accounting"]["budget"])
         ev = [r["full_eval"][b] for r in fl]
         ba = [e["balanced_acc"] for e in ev]
-        chance = np.mean([r["chance_balanced_acc"] for r in fl])
-        t, p = stats.ttest_1samp(ba, chance)
+        # chance level of each run is 1 / (classes present in its held-out fold); the test is on the
+        # per-run excess of balanced accuracy over that level
+        ch = [r["chance_balanced_acc"] for r in fl]
+        chance = np.mean(ch)
+        t, p = stats.ttest_1samp(np.array(ba) - np.array(ch), 0.0)
+        n_cls = len(fl[0]["class_counts_train"])
+        t_nom, p_nom = stats.ttest_1samp(ba, 1.0 / n_cls)
         rows.append(dict(key=key, n=len(fl), ba=np.mean(ba), ba_sd=np.std(ba, ddof=1), ba_ci=ci95(ba),
                          f1=np.mean([e["macro_f1"] for e in ev]),
                          auroc=np.mean([e["auroc_macro_ovr"] for e in ev if e["auroc_macro_ovr"] is not None]),
                          acc=np.mean([e["acc"] for e in ev]),
                          majority=np.mean([r["majority_baseline_test"] for r in fl]),
-                         chance=chance, t=t, p=p,
+                         chance=chance, t=t, p=p, chance_nominal=1.0 / n_cls, p_nominal=p_nom,
+                         excess=float(np.mean(np.array(ba) - np.array(ch))),
                          train_pool_acc=np.mean([e["train_pool"]["acc"] for e in ev]),
                          train_pool_ba=np.mean([e["train_pool"]["balanced_acc"] for e in ev]),
                          ba_ceiling=(float(np.mean([r["full_eval"][str(r["config"]["rounds"])]["balanced_acc"] for r in fl]))

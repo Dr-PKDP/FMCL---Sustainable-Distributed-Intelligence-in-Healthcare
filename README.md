@@ -47,11 +47,22 @@ Finished jobs are skipped when the script is run again.
 FMCL_ROOT=/path/to/work bash launch_all.sh
 ```
 
+## Run files and manifest
+
+`results/` holds the 105 run files behind the paper (70 federated, 35 centralised), in the layout written by
+`run_study.py`. `manifest.csv` has one row per run file with its domain, model, mode, seed, held-out fold, a split
+identifier (a hash of the held-out subject list, which the run file stores in full), subject and sample counts,
+classes present in the held-out fold and the resulting chance level, selection policy, round budget and ceiling,
+cohort cap, learning rate, batch size, GPU, PyTorch and CUDA versions, and the tables and figures that use it.
+`make_manifest.py` rebuilds it from `results/`.
+
 ## Analysis
 
 ```
 python analyse_results.py --results results --out analysis
 ```
+
+Run on the files in `results/`, this reproduces every number in Tables 5-10 and Figs. 2-3 of the paper.
 
 This writes `analysis/results.json` with every number, table entry and figure input of the accounting results:
 campaign descriptors, per-term breakdowns for the three architectures, scenario values, Monte Carlo probabilities
@@ -78,6 +89,8 @@ data, and availability-weighted grid intensity.
 | `accounting.py` | Lifecycle accounting for the three architectures. |
 | `uncertainty.py` | Priors, Monte Carlo sampling and Sobol analysis inputs. |
 | `analyse_results.py` | Builds all results, tables and figures from the run files. |
+| `make_manifest.py` | Writes `manifest.csv`, the run-to-table map. |
+| `results/`, `manifest.csv` | The run files behind Tables 5-10 and Figs. 2-3, and their manifest. |
 | `analyse_trace.py` | Device-availability analysis. |
 | `analyse_www24.py`, `analyse_qiu.py`, `analyse_comms.py`, `fit_energy_model.py`, `measurement_design.py` | Device energy and communication coefficients from published measurements. |
 | `analyse_lca.py`, `analyse_server_lca.py` | Embodied carbon of the phone and the server from published life-cycle assessments. |
