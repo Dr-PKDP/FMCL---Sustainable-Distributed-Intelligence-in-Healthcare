@@ -65,14 +65,7 @@ def count_forward_flops(model: nn.Module, input_shape: Tuple[int, ...]) -> int:
             hooks.append(m.register_forward_hook(lin_hook))
 
     model.eval()
-    # Match the dummy input's device to wherever the model's own
-    # parameters currently live, rather than always defaulting to CPU --
-    # this call runs from inside local_train() AFTER the model has been
-    # moved to the training device (CPU or GPU), and a mismatch here
-    # raises a hard "tensors on different devices" error. Caught only
-    # when this pipeline was first run on a GPU server, since every prior
-    # run (CPU-only, before device support existed at all) never
-    # exercised this path against a non-CPU model.
+    # The dummy input lives on the same device as the model's parameters.
     dummy_device = next(model.parameters()).device
     with torch.no_grad():
         model(torch.zeros(1, *input_shape, device=dummy_device))
@@ -338,16 +331,11 @@ def policy_class_balanced(cands: List[Candidate], k: int, rng) -> List[int]:
     natural frequency (which is what every other policy above does when
     it does not otherwise account for label).
 
-    Added specifically to counter a mechanism traced empirically: under
-    near-single-example-per-client data, standard FedAvg's local gradient
-    step on one example acts mostly as a
-    push toward that example's label, and averaging many such single-
-    example pushes drawn proportionally to natural class frequency
-    reinforces the constant, marginal-distribution predictor rather than
-    input-dependent features. Round-robining selection across classes
-    directly targets that mechanism rather than a training-stability
-    parameter (learning rate, momentum), neither of which addressed it
-    when tested.
+    Under near-single-example-per-client data, a local gradient step on one
+    example mostly pushes the model toward that example's label, and
+    averaging such pushes drawn in proportion to class frequency favours
+    the marginal-distribution predictor. Round-robin selection across
+    classes counters that effect.
 
     Grouping is by whatever `label` was populated on each Candidate --
     for clients with more than one record this is expected to be their
