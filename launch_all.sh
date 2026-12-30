@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs every training job behind the revised manuscript on both GPUs.
+# Runs every training job behind the paper on both GPUs.
 #   GPU 1: centralised runs one at a time (so NVML energy belongs to one job),
 #          then half of the federated runs, four at a time.
 #   GPU 0: the other half of the federated runs, four at a time.

@@ -2,8 +2,9 @@
 Lifecycle accounting for one training campaign under three deployment
 architectures:
 
-  FMCL   training on devices that already exist; aggregation on an existing
-         institutional server
+  FMCL   training on devices that already exist; every available device receives
+         and scores the global model for client selection; aggregation on an
+         existing institutional server
   EDGE   training on M servers provisioned for the workload (dedicated), or
          on an existing shared hospital server (shared)
   CLOUD  the same arithmetic work on a shared GPU facility
@@ -13,8 +14,7 @@ participant-rounds P (sum over rounds of devices that trained), samples
 processed per client-round, forward FLOPs per sample, update size, and the
 size of the training set.
 """
-from dataclasses import dataclass, field, replace
-import math
+from dataclasses import dataclass, replace
 
 H_PER_YEAR = 8760.0
 
@@ -31,6 +31,8 @@ class Campaign:
     sparse_update_MB: float            # top-30% value+index encoding
     dataset_GB: float                  # training set, float32
     n_params: int
+    available_rounds: float = 0.0      # sum over rounds of devices available for selection
+    selection_samples: float = 0.0     # local records scored per available device (up to eight)
 
     @property
     def flops_per_client_round(self):
@@ -112,14 +114,34 @@ def device_comm_J(c, p):
     return p.lte_W * bits / (p.lte_Mbps * 1e6) + p.lte_tail_W * p.lte_tail_s
 
 
+def download_J(c, p):
+    """Radio energy of receiving the dense global model, with the round's inactivity tail."""
+    bits = c.update_MB * 8e6
+    if p.link == "WiFi":
+        return p.wifi_W * bits / (p.wifi_Mbps * 1e6) + p.wifi_tail_W * p.wifi_tail_s
+    return p.lte_W * bits / (p.lte_Mbps * 1e6) + p.lte_tail_W * p.lte_tail_s
+
+
+def selection_eval_J(c, p):
+    """Forward passes of the global model on the records used to score one available device."""
+    work = c.fwd_flops_per_sample * c.selection_samples
+    seconds = p.device_slowdown * (p.batch_overhead_s + work / p.device_FLOPs)
+    return p.alpha_J_per_FLOP * work + p.beta_W * seconds
+
+
 def account_fmcl(c, p):
     e_round = device_compute_J(c, p) + device_comm_J(c, p)
-    op_dev = kwh(e_round * c.participant_rounds) * p.I_dev
+    unselected = max(c.available_rounds - c.participant_rounds, 0.0)
+    e_select = 0.0
+    if c.available_rounds > 0:
+        e_select = selection_eval_J(c, p) * c.available_rounds + download_J(c, p) * unselected
+    e_total = e_round * c.participant_rounds + e_select
+    op_dev = kwh(e_total) * p.I_dev
     up = c.sparse_update_MB if p.use_sparse_uplink else c.update_MB
-    gb = (up + c.update_MB) / 1e3 * c.participant_rounds
+    gb = ((up + c.update_MB) * c.participant_rounds + c.update_MB * unselected) / 1e3
     net = gb * p.net_kWh_per_GB * p.I_dev
     alloc = p.phone_embodied_kg if p.wear_allocation == "device" else p.battery_embodied_kg
-    wear = e_round * c.participant_rounds / 3600.0 / (p.battery_Wh * p.battery_cycles) * p.theta * alloc
+    wear = e_total / 3600.0 / (p.battery_Wh * p.battery_cycles) * p.theta * alloc
     # aggregation on an existing server: weighted average of the updates,
     # energy above idle plus embodied impact pro rata to server-hours used
     agg_s = 2.0 * c.n_params * c.participant_rounds / p.srv_FLOPs
@@ -128,7 +150,8 @@ def account_fmcl(c, p):
     total = op_dev + net + wear + agg_op + agg_emb
     return dict(total=total, device_op=op_dev, network=net, wear=wear,
                 aggregation=agg_op + agg_emb, round_J=e_round,
-                round_s=client_round_seconds(c, p))
+                round_s=client_round_seconds(c, p), selection_J=e_select,
+                selection_network=c.update_MB * unselected / 1e3 * p.net_kWh_per_GB * p.I_dev)
 
 
 # ---------------------------------------------------------------- edge

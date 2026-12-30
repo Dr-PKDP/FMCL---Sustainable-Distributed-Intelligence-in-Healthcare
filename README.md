@@ -11,7 +11,9 @@ trace each accounting coefficient to its source.
 pip install -r requirements.txt
 ```
 
-Python 3.10 or later. Training uses one or more CUDA GPUs; the accounting and analysis scripts run on a CPU.
+Python 3.10 or later. Training uses CUDA GPUs; the accounting and analysis scripts run on a CPU. The run files were
+produced with PyTorch 2.5.1 and CUDA 12.1, and the accounting results with Python 3.13, NumPy 2.5.3, SciPy 1.18.1,
+SALib 1.6.0 and Matplotlib 3.11.2.
 
 ## Data
 
@@ -22,7 +24,7 @@ All datasets are public.
 | PTB-XL 1.0.3 | https://physionet.org/content/ptb-xl/1.0.3/ |
 | MIT-BIH Arrhythmia Database 1.0.0 | https://physionet.org/content/mitdb/1.0.0/ |
 | Icentia11k | https://physionet.org/content/icentia11k-continuous-ecg/1.0/ (subset fetched by `download_icentia11k.py`) |
-| FEMNIST | LEAF writer partition, https://github.com/TalwalkarLab/leaf |
+| FEMNIST | TensorFlow Federated's distribution of the LEAF writer partition |
 | Smartphone state trace | https://github.com/PKU-Chengxu/FLASH |
 | Grid carbon intensity | https://api.carbonintensity.org.uk |
 
@@ -62,7 +64,11 @@ cohort cap, learning rate, batch size, GPU, PyTorch and CUDA versions, and the t
 python analyse_results.py --results results --out analysis
 ```
 
-Run on the files in `results/`, this reproduces every number in Tables 5-10 and Figs. 2-3 of the paper.
+Run on the files in `results/`, this computes the values of Tables 5-10 and Figs. 2-3 of the paper.
+
+Lifecycle accounting of the reuse architecture charges the training and upload of every selected device, and the
+model download and scoring pass of every available device in client selection. The counts of available and trained
+devices per round are read from the run files.
 
 This writes `analysis/results.json` with every number, table entry and figure input of the accounting results:
 campaign descriptors, per-term breakdowns for the three architectures, scenario values, Monte Carlo probabilities
@@ -83,7 +89,7 @@ data, and availability-weighted grid intensity.
 |---|---|
 | `run_study.py` | One federated or centralised training job with subject-disjoint evaluation. |
 | `launch_all.sh` | Runs all jobs on two GPUs. |
-| `fl_harness.py` | Client selection, local training with the proximal term, aggregation, FLOP and byte counting. |
+| `fl_harness.py` | Client selection, aggregation, FLOP and byte counting. |
 | `data_ptbxl.py`, `data_mitbih.py`, `data_icentia11k.py`, `data_femnist.py` | Dataset loaders and model architectures. |
 | `download_icentia11k.py` | Fetches the Icentia11k subset from PhysioNet. |
 | `accounting.py` | Lifecycle accounting for the three architectures. |
@@ -92,6 +98,7 @@ data, and availability-weighted grid intensity.
 | `make_manifest.py` | Writes `manifest.csv`, the run-to-table map. |
 | `results/`, `manifest.csv` | The run files behind Tables 5-10 and Figs. 2-3, and their manifest. |
 | `analyse_trace.py` | Device-availability analysis. |
-| `analyse_www24.py`, `analyse_qiu.py`, `analyse_comms.py`, `fit_energy_model.py`, `measurement_design.py` | Device energy and communication coefficients from published measurements. |
-| `analyse_lca.py`, `analyse_server_lca.py` | Embodied carbon of the phone and the server from published life-cycle assessments. |
-| `analyze_grid.py` | Grid carbon intensity from the national carbon intensity series. |
+| `analyse_www24.py`, `analyse_qiu.py`, `fit_energy_model.py` | Device energy and duration coefficients (Section IV-B). |
+| `analyse_comms.py` | Radio energy per transfer (Table 2). |
+| `analyse_lca.py`, `analyse_server_lca.py` | Embodied carbon of the phone and the server (Table 3, Sections IV-D and VII). |
+| `analyze_grid.py` | Grid carbon intensity statistics (Section VII-D). |

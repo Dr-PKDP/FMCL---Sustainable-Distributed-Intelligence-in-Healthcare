@@ -1,36 +1,7 @@
 """
-download_icentia11k.py -- fetches a SUBSET of the Icentia11k dataset
-directly from PhysioNet's open file server. Run this on your own machine;
-it needs network access to physionet.org, which this development
-environment does not have.
+Fetch a subset of Icentia11k from PhysioNet (a set number of patients and segments per patient).
 
-Icentia11k's full dataset is 1.1 TB uncompressed -- not something to
-download in full. This script fetches only a chosen number of patients,
-each with a chosen number of ~70-minute segments, which is enough for a
-genuinely large, richly-populated federated learning study without the
-multi-terabyte cost.
-
-File layout on PhysioNet (confirmed against the dataset's own
-documentation and example code, not guessed):
-    https://physionet.org/files/icentia11k-continuous-ecg/1.0/
-        p{group:02d}/p{patient_id:05d}/p{patient_id:05d}_s{segment:02d}.hea
-        p{group:02d}/p{patient_id:05d}/p{patient_id:05d}_s{segment:02d}.dat
-        p{group:02d}/p{patient_id:05d}/p{patient_id:05d}_s{segment:02d}.atr
-where group = patient_id // 1000 (patients 0-999 -> p00, 1000-1999 -> p01,
-..., 10000-10999 -> p10; 11 groups total, matching the 11 folders p00-p10
-actually listed on the PhysioNet page).
-
-Recommended first run: a SMALL subset (a handful of patients, 2-3
-segments each) to verify the pipeline end-to-end before committing to a
-larger download -- exactly the discipline that would have saved
-considerable time earlier in this project. See the __main__ block below
-for the staged recommendation.
-
-Usage:
-    python download_icentia11k.py --out_dir icentia11k_subset \
-        --n_patients 5 --n_segments 2          # small verification run
-    python download_icentia11k.py --out_dir icentia11k_subset \
-        --n_patients 300 --n_segments 3         # real study-scale run
+    python download_icentia11k.py --out_dir icentia11k_subset
 """
 import argparse
 import os
@@ -43,10 +14,12 @@ BASE_URL = "https://physionet.org/files/icentia11k-continuous-ecg/1.0"
 
 
 def patient_group(patient_id: int) -> int:
+    """PhysioNet group folder of a patient."""
     return patient_id // 1000
 
 
 def file_urls(patient_id: int, segment: int):
+    """URLs of the header, signal and annotation files of one segment."""
     group = patient_group(patient_id)
     stem = f"p{patient_id:05d}_s{segment:02d}"
     base = f"{BASE_URL}/p{group:02d}/p{patient_id:05d}/{stem}"
@@ -54,15 +27,16 @@ def file_urls(patient_id: int, segment: int):
 
 
 def download_one(url: str, dest_path: str, max_retries: int = 3) -> bool:
+    """Download one file unless it is already present."""
     if os.path.exists(dest_path) and os.path.getsize(dest_path) > 0:
-        return True  # already downloaded, skip
+        return True
     for attempt in range(max_retries):
         try:
             urllib.request.urlretrieve(url, dest_path)
             return True
         except urllib.error.HTTPError as e:
             if e.code == 404:
-                return False  # this file genuinely doesn't exist, not a transient error
+                return False
             time.sleep(2 * (attempt + 1))
         except Exception:
             time.sleep(2 * (attempt + 1))

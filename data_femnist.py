@@ -1,45 +1,19 @@
 """
-FMCL Paper 3 — FEMNIST loader and model architectures.
-
-FEMNIST: 805,263 28×28 grayscale images from 3,550 writers.
-One writer = one natural FL client. 62 classes (0-9, a-z, A-Z).
-
-The architecture choices:
-  - CompactCNN_FEMNIST: ~100k params, for FEMNIST
-  - ResNet1D_PTB: ~300k params, for PTB-XL
-
-Both deliberately small — they are the regime the reuse argument is scoped to,
-plus one oversized PTB-XL variant (~5M params) to locate where the
-communication term overwhelms the advantage.
+FEMNIST loaders (LEAF JSON or TensorFlow Federated HDF5 layout, one writer per client) and the model
+architectures of all four datasets.
 """
 import os
 import json
 from typing import Dict, List, Tuple, Optional
-from collections import defaultdict
 
 import numpy as np
-import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
 
-# ==========================================================================
-# FEMNIST loader
-# ==========================================================================
 def load_femnist(base_dir: str,
                  max_clients: Optional[int] = None) -> Tuple[Dict, List]:
-    """
-    Loads the LEAF/FedScale FEMNIST partition.
-
-    Looks for:
-      base_dir/all_data/*.json   (LEAF format, one file per writer shard)
-    or
-      base_dir/train/*.json  +  base_dir/test/*.json  (split format)
-
-    Each JSON file has the structure:
-      {"users": [...], "num_samples": [...], "user_data": {user_id: {"x": [...], "y": [...]}}}
-    """
-    # find JSON files
+    """Load the LEAF JSON layout from all_data/, train/ or the folder itself."""
     candidates = []
     for sub in ("all_data", "train", ""):
         d = os.path.join(base_dir, sub)
@@ -82,20 +56,13 @@ def load_femnist(base_dir: str,
     return meta, clients
 
 
-# ==========================================================================
-# Models
-# ==========================================================================
-
 class CompactCNN_FEMNIST(nn.Module):
-    """
-    Two convolutional blocks + two fully-connected layers for FEMNIST.
-    ~100k parameters. Standard in the FL literature for this dataset.
-    """
+    """Compact convolutional network for FEMNIST."""
     def __init__(self, n_classes: int = 62):
         super().__init__()
         self.conv = nn.Sequential(
-            nn.Conv2d(1, 32, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2),  # 14x14
-            nn.Conv2d(32, 64, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2), # 7x7
+            nn.Conv2d(1, 32, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2),
+            nn.Conv2d(32, 64, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2),
         )
         self.fc = nn.Sequential(
             nn.Linear(64 * 7 * 7, 128), nn.ReLU(),
@@ -107,14 +74,7 @@ class CompactCNN_FEMNIST(nn.Module):
 
 
 def norm2d(ch: int) -> "nn.Module":
-    """
-    GroupNorm, not BatchNorm, for the 2D FEMNIST large model, for the same
-    reason norm1d exists for the ECG models: FEMNIST averages ~22.8
-    samples/writer, so per-client batches can be small, and BatchNorm's
-    running statistics are unreliable in that regime (this was the
-    diagnosed, confirmed cause of PTB-XL's original convergence failure
-    before GroupNorm fixed it there). Verified directly on a batch of 1.
-    """
+    """Group normalisation, which has no dependence on batch size."""
     for g in (8, 4, 2, 1):
         if ch % g == 0:
             return nn.GroupNorm(g, ch)
@@ -139,20 +99,7 @@ class ResBlock2D(nn.Module):
 
 
 class ResNet2D_FEMNIST(nn.Module):
-    """
-    Higher-capacity FEMNIST model, same role as ResNet1D_PTB plays for the
-    ECG domains: tests whether the capacity-rescues-class-imbalance-driven-
-    non-convergence effect confirmed on MIT-BIH (TinyCNN fails, ResNet1D_PTB
-    succeeds, same 89.5%-majority data) generalises to FEMNIST's different
-    failure mode -- 62 classes under per-client label partiality, not
-    global majority-class dominance -- rather than being specific to
-    majority-class imbalance. Channel width and block count (192, 8) match
-    the style of ResNet1D_PTB_Large's scaling for consistency across
-    domains, giving 5,328,638 parameters against CompactCNN_FEMNIST's
-    428,350 (12.4x). Verified to run correctly at both normal batch sizes
-    and a batch of 1 (the small-per-client-batch case GroupNorm exists to
-    handle).
-    """
+    """Residual network for FEMNIST with group normalisation."""
     def __init__(self, n_classes: int = 62, ch: int = 192, n_blocks: int = 8):
         super().__init__()
         self.stem = nn.Sequential(
@@ -171,27 +118,7 @@ class ResNet2D_FEMNIST(nn.Module):
 
 
 def norm1d(ch: int) -> "nn.Module":
-    """
-    GroupNorm in place of BatchNorm1d for the 1D ECG models.
-
-    BatchNorm1d computes running statistics that update on every forward
-    pass during training and get frozen for use at evaluation time. With
-    PTB-XL subsampled to ~500 clients drawing from ~551 total records,
-    most clients hold a single ECG record, so a local training round runs
-    on a batch of size 1: BatchNorm's running mean/variance drift on that
-    one unrepresentative example every round, and by evaluation time those
-    frozen statistics are close to noise regardless of how well the
-    underlying convolutional weights actually learned, which is why
-    federated accuracy can stick at the majority-class baseline even with
-    correct aggregation and a stable learning rate: a centralized
-    (non-federated) control with the same architecture and data reaches
-    well above baseline, isolating BatchNorm's small-batch behaviour
-    rather than the model or the data as the cause. GroupNorm normalises
-    each example independently over its own
-    channels, with no batch-size or cross-round running-statistic
-    dependency, and is the standard fix for BatchNorm's known incompatibility
-    with small per-client batches in federated learning.
-    """
+    """Group normalisation, which has no dependence on batch size."""
     for g in (8, 4, 2, 1):
         if ch % g == 0:
             return nn.GroupNorm(g, ch)
@@ -214,10 +141,7 @@ class ResBlock1D(nn.Module):
 
 
 class ResNet1D_PTB(nn.Module):
-    """
-    1D residual CNN for PTB-XL 12-lead ECG classification.
-    Compact variant ~300k params: 4 residual blocks, 32 channels.
-    """
+    """Residual network for the ECG datasets with group normalisation."""
     def __init__(self, n_leads: int = 12, n_classes: int = 5,
                  n_blocks: int = 6, base_ch: int = 64, kernel: int = 7):
         super().__init__()
@@ -231,24 +155,13 @@ class ResNet1D_PTB(nn.Module):
         self.fc = nn.Linear(base_ch, n_classes)
 
     def forward(self, x):
-        # x: (B, n_leads, signal_length)
         z = self.stem(x)
         z = self.blocks(z)
         return self.fc(self.pool(z).squeeze(-1))
 
 
 class TinyCNN_PTB(nn.Module):
-    """
-    Minimal 1D CNN for PTB-XL, deliberately far smaller than ResNet1D_PTB
-    (~2k parameters against ~358k). Added specifically to test whether
-    federated non-convergence on PTB-XL is a property of the extreme
-    single-record-per-client data regime itself (in which case this model
-    should collapse too) or a consequence of ResNet1D_PTB's parameter
-    count relative to that regime (in which case this model, with far
-    fewer dimensions for a single-example gradient step to wander across,
-    should show visibly different behaviour). No residual connections, no
-    normalisation layers at all, two conv layers and a linear head.
-    """
+    """Small convolutional network for the ECG datasets."""
     def __init__(self, n_leads: int = 12, n_classes: int = 5):
         super().__init__()
         self.net = nn.Sequential(
@@ -263,102 +176,14 @@ class TinyCNN_PTB(nn.Module):
         return self.fc(self.pool(z).squeeze(-1))
 
 
-class ResNet1D_PTB_Large(nn.Module):
-    """
-    Oversized variant ~5M params, used to locate the boundary: where does the
-    communication term overwhelm the reuse advantage?
-    """
-    def __init__(self, n_leads: int = 12, n_classes: int = 5):
-        super().__init__()
-        ch = 196
-        self.stem = nn.Sequential(
-            nn.Conv1d(n_leads, ch, 15, padding=7, bias=False),
-            norm1d(ch), nn.ReLU(),
-        )
-        self.blocks = nn.Sequential(*[ResBlock1D(ch, 7) for _ in range(8)])
-        self.pool = nn.AdaptiveAvgPool1d(1)
-        self.fc = nn.Linear(ch, n_classes)
-
-    def forward(self, x):
-        return self.fc(self.pool(self.blocks(self.stem(x))).squeeze(-1))
-
-
-# ==========================================================================
-# Fake FEMNIST for smoke testing (no real data needed)
-# ==========================================================================
-def _make_fake_femnist(tmp_dir: str, n_writers: int = 8,
-                       samples_per_writer: int = 20) -> str:
-    import random
-    os.makedirs(os.path.join(tmp_dir, "all_data"), exist_ok=True)
-    rng = random.Random(0)
-    shard: dict = {"users": [], "num_samples": [], "user_data": {}}
-    for i in range(n_writers):
-        uid = f"f{i:04d}"
-        xs = [[rng.gauss(0,1) for _ in range(784)] for _ in range(samples_per_writer)]
-        ys = [rng.randint(0, 61) for _ in range(samples_per_writer)]
-        shard["users"].append(uid)
-        shard["num_samples"].append(samples_per_writer)
-        shard["user_data"][uid] = {"x": xs, "y": ys}
-    with open(os.path.join(tmp_dir, "all_data", "shard_0.json"), "w") as f:
-        json.dump(shard, f)
-    return tmp_dir
-
-
-if __name__ == "__main__":
-    import tempfile, shutil
-    from fl_harness import count_forward_flops, model_bytes
-
-    print("=== Architecture parameter and FLOP counts ===")
-    for name, Model, inp in [
-        ("CompactCNN_FEMNIST",  lambda: CompactCNN_FEMNIST(), (1, 28, 28)),
-        ("ResNet1D_PTB (compact)", lambda: ResNet1D_PTB(),    (12, 1000)),
-        ("ResNet1D_PTB (large)",   lambda: ResNet1D_PTB_Large(), (12, 1000)),
-    ]:
-        m = Model()
-        params = sum(p.numel() for p in m.parameters())
-        flops = count_forward_flops(m, inp)
-        size_MB = params * 4 / 1e6
-        print(f"  {name:30s} {params:>10,} params  {size_MB:6.2f} MB"
-              f"  {flops/1e6:8.2f} MFLOPs/sample")
-
-    print()
-    print("=== FEMNIST loader smoke test ===")
-    tmp = tempfile.mkdtemp()
-    try:
-        _make_fake_femnist(tmp)
-        meta, clients = load_femnist(tmp)
-        print(f"  Clients: {meta['n_clients']}  Samples: {meta['n_samples']}")
-        print(f"  Image shape: {clients[0]['X'].shape}")
-        assert meta['n_clients'] == 8
-        assert clients[0]['X'].shape == (20, 1, 28, 28)
-        print("  PASS")
-    finally:
-        shutil.rmtree(tmp)
-
-
-# ==========================================================================
-# TFF format loader (fed_emnist.tar.bz2 from Google)
-# The TFF format uses HDF5 files: train/test split, keyed by client_id
-# ==========================================================================
 def load_femnist_tff(base_dir: str,
                      max_clients: Optional[int] = None) -> Tuple[Dict, List]:
-    """
-    Loads the TFF/Google format of FEMNIST (fed_emnist.tar.bz2).
-    Looks for .h5 files under base_dir.
-    Falls back to trying base_dir itself if no subdirectory found.
-    """
+    """Load the TensorFlow Federated HDF5 training split."""
     try:
         import h5py
     except ImportError:
         raise ImportError("pip install h5py  -- needed for TFF format FEMNIST")
 
-    # Find the h5 file. TFF's standard distribution ships fed_emnist_train.h5
-    # AND fed_emnist_test.h5 side by side -- for federated TRAINING we need
-    # the train file specifically. os.walk() order is not guaranteed
-    # alphabetical, so picking "whichever .h5 turns up first" risks silently
-    # training on the held-out test set instead. Prefer a filename containing
-    # "train" explicitly; only fall back to an arbitrary .h5 if none does,
-    # and warn loudly when falling back so this is never silent.
     all_h5 = []
     for root, dirs, files in os.walk(base_dir):
         for f in files:
@@ -381,22 +206,20 @@ def load_femnist_tff(base_dir: str,
         h5_path = all_h5[0]
         print(f"  WARNING: no filename containing 'train' found among {len(all_h5)} "
               f".h5 file(s) under {base_dir}: {all_h5}. Falling back to {h5_path} "
-              f"-- VERIFY this is the training split, not a held-out test/eval file, "
-              f"before trusting any results from this run.")
+              f"-- check that this is the training split.")
     print(f"  Using FEMNIST TFF file: {h5_path}")
 
     clients = []
     with h5py.File(h5_path, 'r') as f:
-        # TFF structure: f['examples'][client_id] with 'pixels' and 'label'
         examples = f.get('examples', f)
         client_ids = list(examples.keys())
         if max_clients:
             client_ids = client_ids[:max_clients]
         for cid in client_ids:
             grp = examples[cid]
-            X = np.array(grp['pixels'], dtype=np.float32)  # (N,28,28)
+            X = np.array(grp['pixels'], dtype=np.float32)
             y = np.array(grp['label'], dtype=np.int64)
-            X = X.reshape(-1, 1, 28, 28)                   # add channel dim
+            X = X.reshape(-1, 1, 28, 28)
             clients.append({"writer_id": cid, "X": X, "y": y,
                             "n_samples": len(y)})
 
@@ -412,11 +235,7 @@ def load_femnist_tff(base_dir: str,
 
 def load_femnist_auto(base_dir: str,
                       max_clients: Optional[int] = None) -> Tuple[Dict, List]:
-    """
-    Auto-detects the FEMNIST format and calls the right loader.
-    Tries JSON (LEAF) first, then HDF5 (TFF).
-    """
-    # Check for JSON files
+    """Load FEMNIST in whichever of the two layouts the folder holds."""
     for sub in ("all_data", "train", ""):
         d = os.path.join(base_dir, sub)
         if os.path.isdir(d):
@@ -425,7 +244,6 @@ def load_femnist_auto(base_dir: str,
                 print(f"  Detected LEAF JSON format ({len(jsons)} files)")
                 return load_femnist(base_dir, max_clients)
 
-    # Check for HDF5
     for root, dirs, files in os.walk(base_dir):
         for f in files:
             if f.endswith('.h5') or f.endswith('.hdf5'):

@@ -3,9 +3,6 @@ Builds every number, table and figure of the revised results from the
 per-run JSON files written by run_study.py.
 
   python analyse_results.py --results results --out analysis
-
-Without --results, campaign descriptors are computed analytically from the
-dataset statistics and only the accounting outputs are produced.
 """
 import argparse, glob, json, math, os
 from dataclasses import replace
@@ -24,30 +21,10 @@ LABEL = {("ptbxl", "resnet"): ("PTB-XL", "ResNet1D_PTB"), ("mitbih", "tiny"): ("
 INPUT_SIZE = {"ptbxl": 12 * 1000, "mitbih": 2 * 300, "icentia11k": 200, "femnist": 784}
 BS = {"icentia11k": 256}
 EPOCHS = 2
-TARGET_FRACTION = 0.9
 WINDOW = 5
 
 
 # --------------------------------------------------------------------------- campaigns
-def analytic_campaigns():
-    from scipy.stats import binom
-    def e_min(K, N, p=0.1):
-        return sum(min(K, x) * binom.pmf(x, N, p) for x in range(N + 1))
-    spec = {  # T, K, N clients, mean samples/client, fwd/sample, params, total samples
-        ("ptbxl", "resnet"): (300, 50, 2000, 2.4, 711.17e6, 357573, 4800),
-        ("mitbih", "tiny"): (100, 6, 44, 2288, 53104, 749, 100688),
-        ("mitbih", "resnet"): (100, 6, 44, 2288, 207.59e6, 347973, 100688),
-        ("icentia11k", "tiny"): (100, 30, 300, 16360, 23712, 620, 4908000),
-        ("icentia11k", "resnet"): (100, 30, 300, 16360, 138.01e6, 346948, 4908000),
-        ("femnist", "compact"): (300, 50, 3400, 197.5, 8.4956e6, 428350, 671585),
-        ("femnist", "resnet"): (600, 50, 3400, 197.5, 8.3263e9, 5328638, 671585)}
-    out = {}
-    for key, (T, K, N, n, fwd, P, S) in spec.items():
-        bs = BS.get(key[0], 32)
-        out[key] = Campaign(" ".join(LABEL[key]), T, T * e_min(K, N), n * EPOCHS,
-                            math.ceil(n / bs) * EPOCHS, fwd, P * 4 / 1e6,
-                            0.3 * P * 8 / 1e6, S * INPUT_SIZE[key[0]] * 4 / 1e9, P)
-    return out
 
 
 def load_runs(root):
@@ -69,14 +46,17 @@ def run_campaigns(runs):
         a = [r["accounting"] for r in fl]
         budget = a[0]["budget"]
         pr = np.mean([sum(x["participants_by_round"][:budget]) for x in a])
-        spc = np.mean([x["samples_per_client_round"] for x in a])
+        spc = np.mean([sum(h["samples"] for h in r["history"][:budget]) / sum(h["n_trained"] for h in r["history"][:budget])
+                       for r in fl])
         bs = fl[0]["config"]["bs"]
         n_client = spc / EPOCHS
         train_samples = np.mean([sum(r["class_counts_train"]) for r in fl])
+        avail = np.mean([sum(h["n_available"] for h in r["history"][:budget]) for r in fl])
         out[key] = Campaign(" ".join(LABEL[key]), budget, pr, spc, math.ceil(n_client / bs) * EPOCHS,
                             a[0]["fwd_flops_per_sample"], a[0]["dense_update_MB"],
                             np.mean([x["sparse_update_MB"] for x in a]),
-                            train_samples * INPUT_SIZE[key[0]] * 4 / 1e9, a[0]["n_params"])
+                            train_samples * INPUT_SIZE[key[0]] * 4 / 1e9, a[0]["n_params"],
+                            available_rounds=avail, selection_samples=min(8.0, n_client))
     return out
 
 
@@ -141,57 +121,6 @@ def first_hold(values, target, window=WINDOW):
         if run == window:
             return i
     return None
-
-
-def target_table(runs, camps, base):
-    rows = []
-    for key in ORDER:
-        fl = runs.get(key + ("fl",), []); ce = runs.get(key + ("central",), [])
-        if not fl or not ce:
-            continue
-        ref = {}
-        for r in ce:
-            v = np.array([h["balanced_acc"] for h in r["history"]])
-            roll = np.convolve(v, np.ones(WINDOW) / WINDOW, mode="valid") if len(v) >= WINDOW else v
-            ref.setdefault(r["fold"], []).append(roll.max())
-        res = []
-        for r in fl:
-            fold = r["fold"]
-            if fold not in ref:
-                continue
-            chance = r["chance_balanced_acc"]
-            target = chance + TARGET_FRACTION * (np.mean(ref[fold]) - chance)
-            hist = r["history"]
-            i = first_hold([h["balanced_acc"] for h in hist], target)
-            cen = [c for c in ce if c["fold"] == fold]
-            cen_i = [first_hold([h["balanced_acc"] for h in c["history"]], target) for c in cen]
-            cen_flops = [c["history"][j]["train_flops"] for c, j in zip(cen, cen_i) if j is not None]
-            cen_J = [c["history"][j]["gpu_energy_J"] for c, j in zip(cen, cen_i)
-                     if j is not None and c["history"][j]["gpu_energy_J"] is not None]
-            item = dict(target=target, reached=i is not None)
-            if i is not None:
-                rounds = hist[i]["round"]
-                pr = sum(h["n_trained"] for h in hist[:i + 1])
-                c = replace(camps[key], rounds=rounds, participant_rounds=pr)
-                acc = account_all(c, base)
-                item.update(rounds=rounds, fmcl=acc["FMCL"]["total"], edge=acc["EDGE"]["total"])
-            if cen_flops:
-                cc = account_cloud(camps[key], base, flops=float(np.mean(cen_flops)))
-                item.update(cloud=cc["total"], cloud_flops=float(np.mean(cen_flops)),
-                            cloud_gpu_J=float(np.mean(cen_J)) if cen_J else None)
-            res.append(item)
-        if not res:
-            continue
-        reached = [x for x in res if x["reached"]]
-        rows.append(dict(key=key, n=len(res), n_reached=len(reached),
-                         target=np.mean([x["target"] for x in res]),
-                         rounds=np.mean([x["rounds"] for x in reached]) if reached else None,
-                         rounds_range=(min(x["rounds"] for x in reached), max(x["rounds"] for x in reached)) if reached else None,
-                         fmcl=np.mean([x["fmcl"] for x in reached]) if reached else None,
-                         edge=np.mean([x["edge"] for x in reached]) if reached else None,
-                         cloud=np.mean([x["cloud"] for x in res if "cloud" in x]) if any("cloud" in x for x in res) else None,
-                         cloud_gpu_J=np.mean([x["cloud_gpu_J"] for x in res if x.get("cloud_gpu_J")]) if any(x.get("cloud_gpu_J") for x in res) else None))
-    return rows
 
 
 MIN_MARGIN = 0.05   # centralised margin over chance below which a configuration carries no quality comparison
@@ -272,6 +201,7 @@ def accounting(camps, n_mc=20000):
         sc = {
             "fmcl_theta_med": account_fmcl(c, replace(base, theta=math.sqrt(50)))["total"],
             "fmcl_theta_max": account_fmcl(c, replace(base, theta=50))["total"],
+            "fmcl_no_selection": account_fmcl(replace(c, available_rounds=0.0), base)["total"],
             "fmcl_battery": account_fmcl(c, replace(base, wear_allocation="battery"))["total"],
             "fmcl_sparse": account_fmcl(c, replace(base, use_sparse_uplink=True))["total"],
             "fmcl_lte": account_fmcl(c, replace(base, link="LTE"))["total"],
@@ -319,7 +249,8 @@ def figures(camps, out_dir):
     P = np.logspace(2, 6, 60)
     arms = {"Reuse (FMCL)": [], "Dedicated edge": [], "Shared hospital server": [], "Cloud": []}
     for x in P:
-        c = replace(ref, participant_rounds=x, rounds=max(1, int(x / max(1, ref.participant_rounds / ref.rounds))))
+        c = replace(ref, participant_rounds=x, available_rounds=x * ref.available_rounds / ref.participant_rounds,
+                    rounds=max(1, int(x / max(1, ref.participant_rounds / ref.rounds))))
         arms["Reuse (FMCL)"].append(account_fmcl(c, base)["total"])
         arms["Dedicated edge"].append(account_edge(c, base)["total"])
         arms["Shared hospital server"].append(account_edge(c, replace(base, edge_mode="shared"))["total"])
@@ -342,7 +273,8 @@ def figures(camps, out_dir):
                         (50.0, ":", r"$\theta$ = 50")):
         y = []
         for r in R:
-            c = replace(ref, rounds=int(r), participant_rounds=per_round * r)
+            c = replace(ref, rounds=int(r), participant_rounds=per_round * r,
+                        available_rounds=ref.available_rounds / ref.rounds * r)
             p = replace(base, theta=th)
             y.append(account_edge(c, p)["total"] / account_fmcl(c, p)["total"])
         ax.loglog(R, y, ls, color="black", lw=1.1, label=lab)
@@ -357,15 +289,16 @@ def figures(camps, out_dir):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--results", default=None)
+    ap.add_argument("--results", default="results")
     ap.add_argument("--out", default="analysis")
     ap.add_argument("--n_mc", type=int, default=20000)
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
-    runs = load_runs(args.results) if args.results else {}
-    camps = run_campaigns(runs) if runs else analytic_campaigns()
-    res = {"provisional": not bool(runs),
-           "campaigns": {"|".join(k): vars(c) | {"flops_per_client_round": c.flops_per_client_round,
+    runs = load_runs(args.results)
+    if not runs:
+        raise SystemExit(f"no run files under {args.results}")
+    camps = run_campaigns(runs)
+    res = {"campaigns": {"|".join(k): vars(c) | {"flops_per_client_round": c.flops_per_client_round,
                                                  "total_flops": c.total_flops} for k, c in camps.items()}}
     acc = accounting(camps, args.n_mc)
     res.update({k: {"|".join(kk): vv for kk, vv in v.items()} for k, v in acc.items()})
@@ -377,9 +310,8 @@ def main():
             s, tot = sobol(camps[key], arm=arm)
             sob[f"{'|'.join(key)}|{arm}"] = {"indices": s, "sum_S1": tot}
     res["sobol"] = sob
-    if runs:
-        res["quality"] = [dict(r, key="|".join(r["key"])) for r in quality_table(runs)]
-        res["match"] = [dict(r, key="|".join(r["key"])) for r in match_table(runs, camps, Params())]
+    res["quality"] = [dict(r, key="|".join(r["key"])) for r in quality_table(runs)]
+    res["match"] = [dict(r, key="|".join(r["key"])) for r in match_table(runs, camps, Params())]
     figures(camps, args.out)
     json.dump(res, open(os.path.join(args.out, "results.json"), "w"), indent=1, default=float)
     print("wrote", os.path.join(args.out, "results.json"))

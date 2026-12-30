@@ -1,3 +1,6 @@
+"""
+Priors of the seventeen sampled inputs and the Monte Carlo comparison of the three architectures.
+"""
 import math, numpy as np
 from dataclasses import replace
 from accounting import *
@@ -29,10 +32,3 @@ def mc(c, base, n=20000, seed=20260730, shared_grid=False):
     ef,cf,ce=map(np.array,(ef,cf,ce))
     return dict(P_edge_gt_fmcl=(ef>1).mean(), P_cloud_lt_fmcl=(cf<1).mean(), P_cloud_lt_edge=(ce<1).mean(),
                 ef=np.percentile(ef,[50,5,95]), cf=np.percentile(cf,[50,5,95]), infeasible=bad)
-if __name__=="__main__":
-    from provisional import C
-    for alloc in ("device","battery"):
-        print("== wear allocation:",alloc)
-        for c in C:
-            r=mc(c,Params(wear_allocation=alloc),n=5000)
-            print(f"{c.name:20s} P(E>F)={r['P_edge_gt_fmcl']:.3f} P(C<F)={r['P_cloud_lt_fmcl']:.3f} P(C<E)={r['P_cloud_lt_edge']:.3f}  E/F med {r['ef'][0]:.0f} [{r['ef'][1]:.0f},{r['ef'][2]:.0f}]  C/F med {r['cf'][0]:.3f} [{r['cf'][1]:.4f},{r['cf'][2]:.3f}] bad {r['infeasible']}")

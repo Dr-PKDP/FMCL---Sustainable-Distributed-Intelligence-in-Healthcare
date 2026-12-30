@@ -1,29 +1,6 @@
 """
-data_icentia11k.py -- loads a downloaded Icentia11k subset into the same
-(meta, clients) interface used by load_ptbxl/load_femnist_auto/
-load_mitbih, so it plugs into run_study.py without changes.
-
-Each patient becomes one client. A patient's data may span multiple
-downloaded segments (each ~70 minutes); beats from all downloaded
-segments for a patient are pooled into that one client's (X, y) arrays.
-
-Beat labels use Icentia11k's own 4-class scheme (documented on the
-dataset's PhysioNet page, not assumed): N (Normal), S (premature
-supraventricular/PAC), V (premature ventricular/PVC), Q (undefined).
-This is a different label set from PTB-XL/MIT-BIH's 5-class AAMI scheme
--- no fusion ('F') class exists in Icentia11k's own beat annotations, so
-this loader does not attempt to force a 5-class mapping that doesn't
-match the source data.
-
-Aggregate class shares reported in the dataset documentation: N 74.3%,
-Q 24.4%, S 0.7%, V 0.6%. This is dataset-wide; the actual balance within
-any given small patient subset should be checked directly (see the
-`class_counts` field in this loader's returned metadata) rather than
-assumed, since patients in this dataset are enriched for arrhythmia
-cases (per-patient class mix can differ substantially from the
-population aggregate); a client population selected on richer per-patient
-records is not guaranteed to have worse class balance than the full
-population, and should not be assumed to without checking.
+Icentia11k loader: one patient per client, single-lead beat windows in the dataset's four classes
+(N, S, V, Q).
 """
 import os
 import re
@@ -36,7 +13,7 @@ ICENTIA_CLASSES = ["N", "S", "V", "Q"]
 
 
 def _find_patient_dirs(base_dir: str) -> List[Tuple[int, str]]:
-    """Scans base_dir for pXX/pNNNNN patient folders actually present."""
+    """Patient folders present under base_dir."""
     found = []
     pat = re.compile(r"^p(\d{5})$")
     for group_name in os.listdir(base_dir):
@@ -51,9 +28,7 @@ def _find_patient_dirs(base_dir: str) -> List[Tuple[int, str]]:
 
 
 def _find_segments(patient_dir: str, patient_id: int) -> List[str]:
-    """Returns record stems (without extension) for every segment actually
-    downloaded for this patient, discovered from the .hea files present
-    rather than assumed from a fixed segment count."""
+    """Record stems of the downloaded segments of one patient."""
     pat = re.compile(rf"^p{patient_id:05d}_s(\d{{2}})\.hea$")
     stems = []
     for fname in os.listdir(patient_dir):
@@ -67,19 +42,7 @@ def load_icentia11k(base_dir: str,
                     window_before: int = 90,
                     window_after: int = 110,
                     max_patients: Optional[int] = None) -> Tuple[Dict, List]:
-    """
-    Returns (metadata, client_list), matching the interface used by the
-    other domain loaders in this repository.
-
-    window_before/window_after: sample counts either side of each
-    annotated R-peak at Icentia11k's native 250 Hz rate. Default gives a
-    200-sample (0.8s) window, comparable in duration to MIT-BIH's window
-    at that domain's 360 Hz rate (300 samples / 0.83s).
-
-    Only beats with a symbol in {N, S, V, Q} are used; the '+' symbol
-    documented as marking a rhythm-annotation boundary (not a beat) is
-    skipped, as are beats whose window would run past a segment's edge.
-    """
+    """Return (metadata, clients) with beats pooled over each patient's segments."""
     import wfdb
 
     patient_dirs = _find_patient_dirs(base_dir)
@@ -102,10 +65,10 @@ def load_icentia11k(base_dir: str,
                 record = wfdb.rdrecord(stem)
                 ann = wfdb.rdann(stem, "atr")
             except Exception:
-                continue  # a corrupted or partially-downloaded segment; skip it
+                continue
             n_segments_read += 1
 
-            sig = record.p_signal.astype(np.float32)  # (n_samples, 1) -- single lead
+            sig = record.p_signal.astype(np.float32)
             n_samples = sig.shape[0]
 
             for sample_idx, symbol in zip(ann.sample, ann.symbol):
@@ -117,7 +80,7 @@ def load_icentia11k(base_dir: str,
                 if lo < 0 or hi > n_samples:
                     n_excluded_edge += 1
                     continue
-                windows.append(sig[lo:hi, :].T)  # (1, window_len)
+                windows.append(sig[lo:hi, :].T)
                 labels.append(cls)
 
         if not windows:
@@ -149,64 +112,3 @@ def load_icentia11k(base_dir: str,
         "window_len": window_before + window_after,
     }
     return meta, clients
-
-
-# ---------------------------------------------------------------------
-# Synthetic fixture builder for testing without network access, same
-# approach used successfully for MIT-BIH: real WFDB files constructed
-# locally, not mocked parsing.
-# ---------------------------------------------------------------------
-def _build_synthetic_fixture(base_dir: str, patient_id: int = 100,
-                             n_segments: int = 2, beats_per_segment: int = 50,
-                             fs: int = 250, seed: int = 0) -> None:
-    import wfdb
-    rng = np.random.RandomState(seed)
-    group = patient_id // 1000
-    patient_dir = os.path.join(base_dir, f"p{group:02d}", f"p{patient_id:05d}")
-    os.makedirs(patient_dir, exist_ok=True)
-
-    symbols_cycle = ['N', 'N', 'N', 'N', 'S', 'N', 'N', 'V', 'N', 'Q']
-    for seg in range(n_segments):
-        beat_gap = 250
-        n_samples = beats_per_segment * beat_gap + 1000
-        sig = (0.05 * rng.randn(n_samples, 1)).astype(np.float64)
-        r_positions, r_symbols = [], []
-        for i in range(beats_per_segment):
-            pos = 500 + i * beat_gap
-            sym = symbols_cycle[i % len(symbols_cycle)]
-            sig[pos:pos + 15, 0] += 1.5
-            r_positions.append(pos)
-            r_symbols.append(sym)
-
-        stem = f"p{patient_id:05d}_s{seg:02d}"
-        wfdb.wrsamp(record_name=stem, fs=fs, units=['mV'], sig_name=['CS'],
-                   p_signal=sig, fmt=['16'], write_dir=patient_dir)
-        ann = wfdb.Annotation(record_name=stem, extension='atr',
-                              sample=np.array(r_positions), symbol=r_symbols)
-        ann.wrann(write_dir=patient_dir)
-
-
-if __name__ == "__main__":
-    import tempfile, shutil
-    print("Running self-test with a synthetic Icentia11k-format fixture "
-          "(no network access used) ...")
-    tmp = tempfile.mkdtemp()
-    try:
-        _build_synthetic_fixture(tmp, patient_id=9000, n_segments=2, beats_per_segment=50)
-        meta, clients = load_icentia11k(tmp)
-        print(f"  Clients: {meta['n_clients']}")
-        print(f"  Segments read: {meta['n_segments_read']}")
-        print(f"  Total beats: {meta['n_beats']}")
-        print(f"  Class counts: {meta['class_counts']} (names: {meta['class_names']})")
-        assert meta['n_clients'] == 1
-        assert meta['n_segments_read'] == 2
-        c = clients[0]
-        print(f"  Client X shape: {c['X'].shape}, patient_id: {c['patient_id']}")
-        # 10 beats/cycle N,N,N,N,S,N,N,V,N,Q -> per 10: N=7,S=1,V=1,Q=1
-        # 100 beats total (2 segments x 50) = 10 cycles -> N=70,S=10,V=10,Q=10
-        expected = [70, 10, 10, 10]
-        assert meta['class_counts'] == expected, f"got {meta['class_counts']}, expected {expected}"
-        print("  Label mapping verified correct against known synthetic pattern.")
-        print("\nSelf-test PASSED.")
-    finally:
-        shutil.rmtree(tmp)

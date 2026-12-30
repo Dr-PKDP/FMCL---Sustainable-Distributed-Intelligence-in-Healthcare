@@ -120,7 +120,7 @@ def main(trace_path, grid_path):
         av = np.array([A[:, sod == s].mean() for s in range(48)])
         w = [(np.roll(av, -o) * gp).sum() / av.sum() for o in range(48)]
         print(f"   availability-weighted grid intensity {min(w):.1f}–{max(w):.1f} g/kWh vs uniform {gp.mean():.1f}")
-    # the earliest-event window used previously
+    # window starting at the earliest logged event
     raw_start = min(min(t for t, _ in events(d["messages"])) for d in raw.values() if d.get("messages"))
     s0 = raw_start.replace(minute=0, second=0)
     A0 = np.array([availability(sorted(events(d.get("messages", ""))), s0, 336) for d in raw.values()])
